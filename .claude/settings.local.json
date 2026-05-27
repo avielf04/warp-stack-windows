@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(winget search *)",
+      "Bash(winget list *)",
+      "Bash(Find-Module PoshCodex)",
+      "Bash(Find-Module PSReadLine)",
+      "Bash(Select-Object -First 5)",
+      "PowerShell(Find-Module *)",
+      "PowerShell(Test-Path *)"
+    ]
+  }
+}
