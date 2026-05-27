@@ -183,49 +183,42 @@ Windows error 6 = `ERROR_INVALID_HANDLE`. Psmux needs to own the ConPTY handles 
 
 ---
 
-## Planned Feature: Smart Error Correction via ai-services.net/v1
+## Smart Error Correction — IMPLEMENTED ✅
 
-See `PLAN-smart-correction.md` for the full implementation.
+See `PLAN-smart-correction.md` for full details.
 
 ### What it does
-When a command fails (exit code ≠ 0), automatically queries the LLM and shows:
+When a command fails (exit code ≠ 0), the LLM is queried asynchronously.
+On the NEXT prompt the corrected command appears as **inline PSReadLine ghost text**:
+
 ```
 PS C:\repos\myapp> git pus origin main
 git: 'pus' is not a git command.
 
-  💡 Suggestion:  git push origin main
-  Why: 'pus' is a typo for 'push'
-
-PS C:\repos\myapp> _
+PS C:\repos\myapp> git push origin main_   ← gray ghost text; End to accept
 ```
 
 ### Architecture
-- `prompt()` function override — fires after every command, checks `$LASTEXITCODE`
+- `AICorrector : ICommandPredictor` — C# class compiled once via `Add-Type`, registered with `SubsystemManager`
+- `prompt()` override — saves `$LASTEXITCODE` first, collects LLM job result, sets `[AICorrector]::Suggestion`
 - PSReadLine `Enter` key intercept — captures the command text before execution
 - `Start-ThreadJob` — fires the LLM call async (5ms overhead, non-blocking)
-- Two-phase display: suggestion prints above the NEXT prompt (never mid-command)
-- `Ctrl+X, Ctrl+F` optional keybind — inserts fix directly into the line buffer
+- `PredictionSource Plugin` when AI fix ready; reverts to `History` after acceptance/dismissal
+- **Never calls `Write-Host` from a thread** — corrupts ConPTY
 
-### LLM Endpoint
-- **URL:** `https://ai-services.net/v1/chat/completions`
-- **Protocol:** OpenAI-compatible (LiteLLM)
-- **Auth:** `Authorization: Bearer $env:AI_SERVICES_API_KEY` (or none if open internally)
-- **Discover models:** `Invoke-RestMethod "https://ai-services.net/v1/models" | Select-Object -Expand data | Select-Object id`
-
-### Key implementation rules (from research)
-- Always save `$LASTEXITCODE` at the very first line of `prompt` — other tools mangle it
-- Never call `Write-Host` from a background thread inside psmux/ConPTY — corrupts terminal
-- Use `Start-ThreadJob` not `Start-Job` (5ms vs 500ms startup)
-- Always `-TimeoutSec` on HTTP calls — default is 100s and will freeze the prompt
-- Adjust `Set-PSReadLineOption -AnsiEscapeTimeout 300` if psmux causes escape sequence issues
+### LLM Endpoint (current: DeepSeek)
+- **URL:** `https://api.deepseek.com/v1/chat/completions`
+- **Model:** `deepseek-chat`
+- **Key env var:** `DEEPSEEK_API_KEY`
+- **To switch to air-gapped:** update `$global:_AI` to `ai-services.net/v1` — one line change
 
 ### What was ruled out
 | Approach | Why not |
 |----------|---------|
+| `Write-Host fix>` above prompt | Replaced — inline ghost text is the Warp-style experience |
 | `CommandValidationHandler` | Fires before execution, not after |
 | `Register-EngineEvent` | Unpredictable inside psmux ConPTY |
 | `Start-Job` | Spawns a process (~500ms), too slow |
-| Write-Host from thread | Corrupts ConPTY terminal buffer |
 | `thefuck` (Python) | Rules are bash-oriented, friction on Windows |
 | `pay-respects` | Pre-built rules, AI module not configurable to custom endpoint |
 
@@ -278,8 +271,14 @@ PSMUX_TARGET_SESSION=<name>
 
 ## Known Remaining Items
 
-### Implement smart error correction
-Code is ready in `PLAN-smart-correction.md` — just needs to be pasted into the profile and tested against `ai-services.net/v1`. Check available model names first.
+### Smart error correction — DONE (ICommandPredictor inline ghost text)
+Implemented in the live profile and `config/powershell_profile.ps1`.
+- Uses `Add-Type` to compile `AICorrector : ICommandPredictor` in C# (compiled once per session)
+- Registered with `SubsystemManager.RegisterSubsystem`
+- Failed command → async DeepSeek call → fix appears as inline PSReadLine ghost text
+- `End` / `→` to accept; typing anything dismisses it
+- `PredictionSource` toggles `Plugin` ↔ `History` automatically
+- To switch to `ai-services.net/v1`: update `$global:_AI` block in profile (see `PLAN-smart-correction.md`)
 
 ### JetBrains Mono font
 WezTerm config references JetBrains Mono. If not installed, WezTerm falls back silently.

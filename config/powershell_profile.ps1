@@ -15,15 +15,60 @@ Set-PSReadLineOption -PredictionViewStyle InlineView
 Set-PSReadLineKeyHandler -Chord "RightArrow" -Function ForwardWord
 Set-PSReadLineKeyHandler -Chord "End" -Function AcceptSuggestion
 
-# --- AI error correction ---
+# --- AI error correction (inline ghost-text via ICommandPredictor) ---
 # Swap endpoint/key here to point at ai-services.net/v1 later
 $global:_AI = @{
-    Endpoint = 'https://api.deepseek.com/v1/chat/completions'
+    Endpoint  = 'https://api.deepseek.com/v1/chat/completions'
     ApiKeyEnv = 'DEEPSEEK_API_KEY'
     Model     = 'deepseek-chat'
 }
 $global:_LastCmd = @{ Text = ''; ExitCode = 0 }
 $global:_LLMJob  = $null
+
+# Compile the ICommandPredictor plugin once per session
+if (-not ('AICorrector' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Management.Automation.Subsystem;
+using System.Management.Automation.Subsystem.Prediction;
+using System.Threading;
+
+public sealed class AICorrector : ICommandPredictor {
+    public static string Suggestion = string.Empty;
+    public static bool   Consumed   = false;
+
+    private static readonly Guid _id = new Guid("a3b1c2d4-e5f6-7890-abcd-ef1234567890");
+    public Guid   Id          => _id;
+    public string Name        => "AICorrector";
+    public string Description => "AI fix for last failed command";
+
+    public bool CanAcceptFeedback(PredictionClient client, PredictorFeedbackKind feedbackKind) => false;
+
+    public SuggestionPackage GetSuggestion(PredictionClient client, PredictionContext context, CancellationToken ct) {
+        var s = Suggestion;
+        if (string.IsNullOrWhiteSpace(s)) return default;
+        return new SuggestionPackage(new List<PredictiveSuggestion> { new PredictiveSuggestion(s) });
+    }
+
+    public void OnCommandLineAccepted(PredictionClient client, IReadOnlyList<string> history) {
+        Suggestion = string.Empty;
+        Consumed   = true;
+    }
+    public void OnCommandLineExecuted(PredictionClient client, string commandLine, bool success) { }
+    public void OnSuggestionAccepted(PredictionClient client, uint session, string acceptedSuggestion) {
+        Suggestion = string.Empty;
+        Consumed   = true;
+    }
+    public void OnSuggestionDisplayed(PredictionClient client, uint session, int countOrIndex) { }
+}
+'@ -ReferencedAssemblies ([System.Management.Automation.Subsystem.SubsystemManager].Assembly.Location)
+
+    [System.Management.Automation.Subsystem.SubsystemManager]::RegisterSubsystem(
+        [System.Management.Automation.Subsystem.SubsystemKind]::CommandPredictor,
+        [AICorrector]::new()
+    )
+}
 
 # Capture the command text the moment the user presses Enter
 Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
@@ -33,63 +78,34 @@ Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
     [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
 }
 
-function Invoke-AICorrection {
-    param([string]$Command, [int]$ExitCode, [string]$PSError, [string]$Pwd)
-
-    $key = [System.Environment]::GetEnvironmentVariable($global:_AI.ApiKeyEnv)
-    if (-not $key) { return $null }
-
-    $body = @{
-        model    = $global:_AI.Model
-        messages = @(
-            @{
-                role    = 'system'
-                content = 'You are a PowerShell expert on Windows. Given a failed command and its error, reply with EXACTLY two lines — no markdown, no fences: Line 1: the corrected command. Line 2: one short sentence explaining the fix.'
-            }
-            @{
-                role    = 'user'
-                content = "Command: $Command`nExit code: $ExitCode`nError: $PSError`nDirectory: $Pwd"
-            }
-        )
-        max_tokens = 120
-        stream     = $false
-    } | ConvertTo-Json -Depth 4
-
-    try {
-        $r = Invoke-RestMethod `
-            -Uri         $global:_AI.Endpoint `
-            -Method      Post `
-            -Headers     @{ Authorization = "Bearer $key" } `
-            -ContentType 'application/json' `
-            -Body        $body `
-            -TimeoutSec  8
-        return $r.choices[0].message.content.Trim()
-    } catch { return $null }
-}
-
 function prompt {
     # Save immediately — posh-git/oh-my-posh mangle $LASTEXITCODE
     $exitCode = $global:LASTEXITCODE
     $psErr    = if ($global:Error.Count -gt 0) { $global:Error[0].Exception.Message } else { '' }
 
-    # Print suggestion from the PREVIOUS command's job (safe — main thread only)
+    # If AICorrector was consumed (user accepted or ran a new command), revert to History
+    if ([AICorrector]::Consumed) {
+        [AICorrector]::Consumed = $false
+        Set-PSReadLineOption -PredictionSource History
+    }
+
+    # Collect result from previous LLM job and inject into the predictor
     if ($global:_LLMJob -and $global:_LLMJob.State -in 'Completed', 'Failed') {
-        $suggestion = Receive-Job $global:_LLMJob -ErrorAction SilentlyContinue
-        Remove-Job  $global:_LLMJob -Force -ErrorAction SilentlyContinue
+        $raw = Receive-Job $global:_LLMJob -ErrorAction SilentlyContinue
+        Remove-Job $global:_LLMJob -Force -ErrorAction SilentlyContinue
         $global:_LLMJob = $null
-        if ($suggestion) {
-            $lines = $suggestion -split "`n", 2
-            Write-Host ""
-            Write-Host "  fix> " -ForegroundColor Cyan -NoNewline
-            Write-Host $lines[0].Trim() -ForegroundColor Yellow
-            if ($lines.Count -gt 1) {
-                Write-Host "  why: $($lines[1].Trim())" -ForegroundColor DarkGray
+
+        if ($raw) {
+            # Only take Line 1 (the corrected command); Line 2 is the explanation
+            $fix = ($raw -split "`n", 2)[0].Trim()
+            if ($fix) {
+                [AICorrector]::Suggestion = $fix
+                Set-PSReadLineOption -PredictionSource Plugin
             }
-            Write-Host ""
         }
     }
 
-    # Fire async job if this command failed
+    # Fire async LLM job if this command failed
     if ($exitCode -ne 0 -and $global:_LastCmd.Text -ne '') {
         $cmd = $global:_LastCmd.Text
         $err = $psErr
@@ -103,10 +119,10 @@ function prompt {
             $body = @{
                 model    = $ai.Model
                 messages = @(
-                    @{ role='system'; content='You are a PowerShell expert on Windows. Given a failed command and its error, reply with EXACTLY two lines — no markdown, no fences: Line 1: the corrected command. Line 2: one short sentence explaining the fix.' }
+                    @{ role='system'; content='You are a PowerShell expert on Windows. Given a failed command and its error, reply with EXACTLY one line — no markdown, no fences, no explanation: just the corrected command.' }
                     @{ role='user';   content="Command: $c`nExit code: $e`nError: $err`nDirectory: $p" }
                 )
-                max_tokens = 120
+                max_tokens = 80
                 stream     = $false
             } | ConvertTo-Json -Depth 4
             try {

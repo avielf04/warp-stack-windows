@@ -1,24 +1,25 @@
 # Plan: LLM-Powered Error Correction for PowerShell
 
-When a command fails, automatically send the failed command + error to the LLM
-at `ai-services.net/v1` and display a corrected command above the next prompt.
+**Status: IMPLEMENTED** — AI correction now shows as true inline PSReadLine ghost text.
+
+When a command fails, the LLM (DeepSeek / `ai-services.net/v1`) is queried async.
+The corrected command appears as PSReadLine inline ghost text on the next prompt:
 
 ---
 
-## How It Will Look
+## How It Looks
 
 ```
 PS C:\repos\myapp> git pus origin main
 git: 'pus' is not a git command. See 'git --help'.
 
-  💡 Suggestion:  git push origin main
-  Why: 'pus' is a typo for 'push'
-
-PS C:\repos\myapp> _
+PS C:\repos\myapp> git push origin main_   ← ghost text (gray), accept with End or →
 ```
 
-The suggestion appears above the next prompt — non-blocking, never interrupts
-the current command, silently skipped if the LLM is unreachable.
+- `End` — accept the full corrected command
+- `→` (RightArrow) — accept word by word
+- Start typing anything — ghost text disappears, prediction source reverts to History
+- Silently skipped if LLM is unreachable or API key is absent
 
 ---
 
@@ -29,164 +30,110 @@ Command runs → exits with code ≠ 0
       ↓
 prompt() fires (every prompt draw)
       ↓
-PSReadLine Enter-intercept already captured the command text
+PSReadLine Enter-intercept captured the command text
       ↓
-Start-ThreadJob → POST ai-services.net/v1/chat/completions
+Start-ThreadJob → POST api.deepseek.com/v1  (or ai-services.net/v1)
       ↓
-NEXT prompt() fires — job result printed above the prompt
+NEXT prompt() fires — job result injected into AICorrector.Suggestion
+      ↓
+Set-PSReadLineOption -PredictionSource Plugin
+      ↓
+PSReadLine renders AICorrector's suggestion as inline ghost text
+      ↓
+User presses End/→ to accept, or types anything to dismiss
+      ↓
+AICorrector.OnCommandLineAccepted fires → clears Suggestion, sets Consumed=true
+      ↓
+Next prompt() sees Consumed=true → reverts PredictionSource to History
 ```
 
-**Key constraints from research:**
+**Key constraints:**
 - Never write to stdout from a background thread inside psmux/ConPTY — corrupts terminal
 - Always save/restore `$LASTEXITCODE` at the very top of `prompt` (posh-git etc. mangle it)
 - Use `Start-ThreadJob` (5ms startup) not `Start-Job` (500ms process spawn)
 - Always `-TimeoutSec` on HTTP calls — default is 100s which would freeze the prompt
+- `Add-Type` guard (`if (-not ('AICorrector' -as [type]))`) prevents re-compilation on profile reload
+- Toggle `PredictionSource` between `Plugin` (AI fix ready) and `History` (normal state)
+- LLM prompt asks for ONE line only (the corrected command) — cleaner ghost text
 
 ---
 
-## Implementation (add to `Microsoft.PowerShell_profile.ps1`)
+## Implementation (live in `Microsoft.PowerShell_profile.ps1`)
 
-### Part 1 — Capture the command text via PSReadLine
+The implementation has three parts, all in the profile:
 
-```powershell
-# --- Smart error correction ---
-$global:_LastCmd = @{ Command = ''; ExitCode = 0; Error = '' }
-$global:_LLMJob  = $null
-
-# Intercept Enter to record what command was submitted
-Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
-    $line = $null; $cursor = $null
-    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
-    $global:_LastCmd.Command = $line
-    [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
-}
-```
-
-### Part 2 — The LLM call (OpenAI-compatible, works with ai-services.net/v1)
+### Part 1 — ICommandPredictor C# plugin (compiled once via Add-Type)
 
 ```powershell
-function Invoke-ErrorCorrection {
-    param([string]$Command, [int]$ExitCode, [string]$PSError, [string]$Pwd)
+if (-not ('AICorrector' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Management.Automation.Subsystem;
+using System.Management.Automation.Subsystem.Prediction;
+using System.Threading;
 
-    $body = @{
-        model    = "gpt-4o-mini"   # or whatever model name LiteLLM exposes
-        messages = @(
-            @{
-                role    = "system"
-                content = "You are a PowerShell expert on Windows. When given a failed command and its error, respond with EXACTLY two lines: Line 1: the corrected command only. Line 2: one short sentence explaining what was wrong. No markdown, no code fences."
-            }
-            @{
-                role    = "user"
-                content = "Failed command: $Command`nExit code: $ExitCode`nError: $PSError`nDirectory: $Pwd"
-            }
-        )
-        max_tokens = 120
-    } | ConvertTo-Json -Depth 4
+public sealed class AICorrector : ICommandPredictor {
+    public static string Suggestion = string.Empty;
+    public static bool   Consumed   = false;
 
-    $response = Invoke-RestMethod `
-        -Uri    "https://ai-services.net/v1/chat/completions" `
-        -Method Post `
-        -Headers     @{ Authorization = "Bearer $env:AI_SERVICES_API_KEY" } `
-        -ContentType "application/json" `
-        -Body        $body `
-        -TimeoutSec  10
+    private static readonly Guid _id = new Guid("a3b1c2d4-e5f6-7890-abcd-ef1234567890");
+    public Guid   Id          => _id;
+    public string Name        => "AICorrector";
+    public string Description => "AI fix for last failed command";
 
-    return $response.choices[0].message.content.Trim()
-}
-```
+    public bool CanAcceptFeedback(PredictionClient client, PredictorFeedbackKind feedbackKind) => false;
 
-> **Note:** If `ai-services.net` is on your internal network with no auth required, remove the
-> `Authorization` header. If it needs a key, add to your profile:
-> `$env:AI_SERVICES_API_KEY = "your-key-here"`
-
-### Part 3 — The prompt override (two-phase async display)
-
-```powershell
-function prompt {
-    # Save FIRST — oh-my-posh / posh-git mangle $LASTEXITCODE
-    $exitCode = $global:LASTEXITCODE
-    $psError  = if ($global:Error.Count -gt 0) { $global:Error[0].Exception.Message } else { '' }
-
-    # Phase A: print result of the PREVIOUS command's LLM job
-    if ($global:_LLMJob -and $global:_LLMJob.State -in 'Completed', 'Failed') {
-        $suggestion = Receive-Job $global:_LLMJob -ErrorAction SilentlyContinue
-        Remove-Job  $global:_LLMJob -Force
-        $global:_LLMJob = $null
-
-        if ($suggestion) {
-            $lines = $suggestion -split "`n", 2
-            Write-Host ""
-            Write-Host "  💡 Suggestion: " -ForegroundColor Cyan -NoNewline
-            Write-Host $lines[0].Trim()    -ForegroundColor Yellow
-            if ($lines.Count -gt 1) {
-                Write-Host "  Why: $($lines[1].Trim())" -ForegroundColor DarkGray
-            }
-            Write-Host ""
-        }
+    public SuggestionPackage GetSuggestion(PredictionClient client, PredictionContext context, CancellationToken ct) {
+        var s = Suggestion;
+        if (string.IsNullOrWhiteSpace(s)) return default;
+        return new SuggestionPackage(new List<PredictiveSuggestion> { new PredictiveSuggestion(s) });
     }
 
-    # Phase B: if THIS command failed, fire a new LLM job
-    if ($exitCode -ne 0 -and $global:_LastCmd.Command -ne '') {
-        $cmd = $global:_LastCmd.Command
-        $err = $psError
-        $pwd = $PWD.Path
-
-        $global:_LLMJob = Start-ThreadJob -ScriptBlock {
-            param($c, $e, $err, $p)
-            # Import the function into the thread's scope
-            . ([scriptblock]::Create((Get-Content Function:\Invoke-ErrorCorrection | Out-String)))
-            Invoke-ErrorCorrection -Command $c -ExitCode $e -PSError $err -Pwd $p
-        } -ArgumentList $cmd, $exitCode, $err, $pwd
+    public void OnCommandLineAccepted(PredictionClient client, IReadOnlyList<string> history) {
+        Suggestion = string.Empty; Consumed = true;
     }
+    public void OnCommandLineExecuted(PredictionClient client, string commandLine, bool success) { }
+    public void OnSuggestionAccepted(PredictionClient client, uint session, string acceptedSuggestion) {
+        Suggestion = string.Empty; Consumed = true;
+    }
+    public void OnSuggestionDisplayed(PredictionClient client, uint session, int countOrIndex) { }
+}
+'@ -ReferencedAssemblies ([System.Management.Automation.Subsystem.SubsystemManager].Assembly.Location)
 
-    # Restore so the rest of the prompt sees the real exit code
-    $global:LASTEXITCODE = $exitCode
-    "PS $($PWD.Path)> "
+    [System.Management.Automation.Subsystem.SubsystemManager]::RegisterSubsystem(
+        [System.Management.Automation.Subsystem.SubsystemKind]::CommandPredictor,
+        [AICorrector]::new()
+    )
 }
 ```
+
+### Part 2 — Enter-key intercept + async LLM call inside prompt()
+
+See `config/powershell_profile.ps1` for the full `prompt` function. Key points:
+- `Set-PSReadLineKeyHandler -Chord Enter` captures `$global:_LastCmd.Text` before running
+- `Start-ThreadJob` fires the LLM call async; result collected on next `prompt()` call
+- When result arrives: `[AICorrector]::Suggestion = $fix` + `PredictionSource Plugin`
+- When user accepts/dismisses: `PredictionSource` reverts to `History`
 
 ---
 
 ## Connecting to ai-services.net/v1
 
-Since LiteLLM exposes an OpenAI-compatible API, the only things to configure are:
-
-| Setting | Value |
-|---------|-------|
-| Base URL | `https://ai-services.net/v1` |
-| Auth header | `Authorization: Bearer <key>` (or none if internal network) |
-| Model name | Whatever name LiteLLM exposes (e.g. `gpt-4o-mini`, `llama3`, etc.) |
-
-To discover available models on your LiteLLM server:
-```powershell
-Invoke-RestMethod "https://ai-services.net/v1/models" | Select-Object -Expand data | Select-Object id
-```
-
-Update the `model` field in `Invoke-ErrorCorrection` to match.
-
----
-
-## On-Demand Trigger (Optional)
-
-Add this keybind so you can re-trigger the suggestion manually (`Ctrl+X, Ctrl+F`):
+To switch from DeepSeek to your internal LiteLLM server, edit this block in the profile:
 
 ```powershell
-Set-PSReadLineKeyHandler -Chord "Ctrl+x,Ctrl+f" -ScriptBlock {
-    if ($global:_LastCmd.Command -ne '') {
-        $suggestion = Invoke-ErrorCorrection `
-            -Command  $global:_LastCmd.Command `
-            -ExitCode $global:_LastCmd.ExitCode `
-            -PSError  ($global:Error[0]?.Exception?.Message ?? '') `
-            -Pwd      $PWD.Path
-        if ($suggestion) {
-            [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
-            [Microsoft.PowerShell.PSConsoleReadLine]::Insert($suggestion.Split("`n")[0].Trim())
-        }
-    }
+$global:_AI = @{
+    Endpoint  = 'https://ai-services.net/v1/chat/completions'
+    ApiKeyEnv = 'AI_SERVICES_API_KEY'   # set $env:AI_SERVICES_API_KEY or leave key blank
+    Model     = 'gpt-4o-mini'           # discover: Invoke-RestMethod https://ai-services.net/v1/models
 }
 ```
 
-This inserts the corrected command directly into the line buffer — press `Enter` to run.
+To discover available models:
+```powershell
+Invoke-RestMethod "https://ai-services.net/v1/models" | Select-Object -Expand data | Select-Object id
+```
 
 ---
 
