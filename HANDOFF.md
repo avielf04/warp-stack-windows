@@ -309,7 +309,13 @@ PredictionViewStyle inside session:   ✅  InlineView
 PSReadLine version:                   ✅  2.4.5
 PoshCodex loaded:                     ✅  1.0.8
 Ollama model installed:               ✅  rishi255/posh_codex_model 3.8 GB
-Git repo initialized:                 ✅  2 commits on master
+Git repo initialized:                 ✅  multiple commits on feature/ai-error-correction
 Offline packages bundled:             ✅  WezTerm + psmux + PS7 + PS modules
 Full ZIP created:                     ✅  371.9 MB at C:\Users\Aviel\warp-stack-windows-full.zip
+AICorrector ICommandPredictor:        ✅  compiles, registers, injects ghost text
+AI correction (DeepSeek) tested:      ✅
+  git pus origin main     → git push origin main
+  ls C:\Nonexistent\Folder → ls C:\
+  npm install expresss    → npm install express
+  docker run -v /badpath  → windows-corrected path suggestion
 ```

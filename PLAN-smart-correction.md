@@ -64,13 +64,23 @@ The implementation has three parts, all in the profile:
 
 ### Part 1 — ICommandPredictor C# plugin (compiled once via Add-Type)
 
+**Key implementation note:** `SuggestionPackage` has `List<>` overloads in its public API.
+Roslyn (used by Add-Type) needs `System.Private.CoreLib` to resolve those, but it's not a
+proper reference assembly in the PowerShell runtime directory. Fix: use reflection to invoke
+the `SuggestionPackage(string)` constructor at runtime — no transitive dependency at compile time.
+
 ```powershell
 if (-not ('AICorrector' -as [type])) {
+    $_smaAsm = [System.Management.Automation.Subsystem.SubsystemManager].Assembly.Location
+    $_psDir  = [System.IO.Path]::GetDirectoryName($_smaAsm)
+    $_colAsm = [System.IO.Path]::Combine($_psDir, 'System.Collections.dll')
+
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Management.Automation.Subsystem;
 using System.Management.Automation.Subsystem.Prediction;
+using System.Reflection;
 using System.Threading;
 
 public sealed class AICorrector : ICommandPredictor {
@@ -87,7 +97,9 @@ public sealed class AICorrector : ICommandPredictor {
     public SuggestionPackage GetSuggestion(PredictionClient client, PredictionContext context, CancellationToken ct) {
         var s = Suggestion;
         if (string.IsNullOrWhiteSpace(s)) return default;
-        return new SuggestionPackage(new List<PredictiveSuggestion> { new PredictiveSuggestion(s) });
+        var ctor = typeof(SuggestionPackage).GetConstructor(new Type[] { typeof(string) });
+        if (ctor == null) return default;
+        return (SuggestionPackage)ctor.Invoke(new object[] { s });
     }
 
     public void OnCommandLineAccepted(PredictionClient client, IReadOnlyList<string> history) {
@@ -99,7 +111,7 @@ public sealed class AICorrector : ICommandPredictor {
     }
     public void OnSuggestionDisplayed(PredictionClient client, uint session, int countOrIndex) { }
 }
-'@ -ReferencedAssemblies ([System.Management.Automation.Subsystem.SubsystemManager].Assembly.Location)
+'@ -ReferencedAssemblies @($_smaAsm, $_colAsm)
 
     [System.Management.Automation.Subsystem.SubsystemManager]::RegisterSubsystem(
         [System.Management.Automation.Subsystem.SubsystemKind]::CommandPredictor,

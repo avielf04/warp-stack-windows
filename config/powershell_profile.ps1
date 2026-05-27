@@ -25,13 +25,20 @@ $global:_AI = @{
 $global:_LastCmd = @{ Text = ''; ExitCode = 0 }
 $global:_LLMJob  = $null
 
-# Compile the ICommandPredictor plugin once per session
+# Compile the ICommandPredictor plugin once per session.
+# SuggestionPackage is instantiated via reflection to avoid needing System.Private.CoreLib
+# as a compile-time reference assembly (it has List<> in its public API).
 if (-not ('AICorrector' -as [type])) {
+    $_smaAsm = [System.Management.Automation.Subsystem.SubsystemManager].Assembly.Location
+    $_psDir  = [System.IO.Path]::GetDirectoryName($_smaAsm)
+    $_colAsm = [System.IO.Path]::Combine($_psDir, 'System.Collections.dll')
+
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Management.Automation.Subsystem;
 using System.Management.Automation.Subsystem.Prediction;
+using System.Reflection;
 using System.Threading;
 
 public sealed class AICorrector : ICommandPredictor {
@@ -48,21 +55,21 @@ public sealed class AICorrector : ICommandPredictor {
     public SuggestionPackage GetSuggestion(PredictionClient client, PredictionContext context, CancellationToken ct) {
         var s = Suggestion;
         if (string.IsNullOrWhiteSpace(s)) return default;
-        return new SuggestionPackage(new List<PredictiveSuggestion> { new PredictiveSuggestion(s) });
+        var ctor = typeof(SuggestionPackage).GetConstructor(new Type[] { typeof(string) });
+        if (ctor == null) return default;
+        return (SuggestionPackage)ctor.Invoke(new object[] { s });
     }
 
     public void OnCommandLineAccepted(PredictionClient client, IReadOnlyList<string> history) {
-        Suggestion = string.Empty;
-        Consumed   = true;
+        Suggestion = string.Empty; Consumed = true;
     }
     public void OnCommandLineExecuted(PredictionClient client, string commandLine, bool success) { }
     public void OnSuggestionAccepted(PredictionClient client, uint session, string acceptedSuggestion) {
-        Suggestion = string.Empty;
-        Consumed   = true;
+        Suggestion = string.Empty; Consumed = true;
     }
     public void OnSuggestionDisplayed(PredictionClient client, uint session, int countOrIndex) { }
 }
-'@ -ReferencedAssemblies ([System.Management.Automation.Subsystem.SubsystemManager].Assembly.Location)
+'@ -ReferencedAssemblies @($_smaAsm, $_colAsm)
 
     [System.Management.Automation.Subsystem.SubsystemManager]::RegisterSubsystem(
         [System.Management.Automation.Subsystem.SubsystemKind]::CommandPredictor,
