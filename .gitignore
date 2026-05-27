@@ -1,3 +1,8 @@
 *.png
 *.log
 *.tmp
+
+# Large offline installers — distribute separately (see HANDOFF.md)
+packages/installers/*.exe
+packages/installers/*.zip
+packages/installers/*.msixbundle
