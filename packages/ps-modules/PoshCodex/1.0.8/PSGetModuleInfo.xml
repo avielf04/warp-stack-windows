@@ -1,0 +1,135 @@
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>Microsoft.PowerShell.Commands.PSRepositoryItemInfo</T>
+      <T>System.Management.Automation.PSCustomObject</T>
+      <T>System.Object</T>
+    </TN>
+    <MS>
+      <S N="Name">PoshCodex</S>
+      <S N="Version">1.0.8</S>
+      <S N="Type">Module</S>
+      <S N="Description">AI Assistant for your PowerShell terminal.</S>
+      <S N="Author">Rishikesh Rachchh</S>
+      <S N="CompanyName">rishi255</S>
+      <S N="Copyright">(c) 2024 Rishikesh Rachchh. All rights reserved.</S>
+      <DT N="PublishedDate">2024-10-21T13:38:04+03:00</DT>
+      <Nil N="InstalledDate" />
+      <Nil N="UpdatedDate" />
+      <URI N="LicenseUri">https://github.com/rishi255/posh_codex/blob/main/LICENSE</URI>
+      <URI N="ProjectUri">https://github.com/rishi255/posh_codex</URI>
+      <Nil N="IconUri" />
+      <Obj N="Tags" RefId="1">
+        <TN RefId="1">
+          <T>System.Object[]</T>
+          <T>System.Array</T>
+          <T>System.Object</T>
+        </TN>
+        <LST>
+          <S>Windows</S>
+          <S>PSEdition_Core</S>
+          <S>PSEdition_Desktop</S>
+          <S>codex</S>
+          <S>copilot</S>
+          <S>terminal</S>
+          <S>powershell-terminal</S>
+          <S>powershell-terminal-copilot</S>
+          <S>open-ai</S>
+          <S>natural-language-to-code</S>
+          <S>llama</S>
+          <S>ollama</S>
+          <S>deepseek</S>
+          <S>deepseek-coder</S>
+          <S>deepseek-coder-v2</S>
+          <S>code-completion</S>
+          <S>PSModule</S>
+        </LST>
+      </Obj>
+      <Obj N="Includes" RefId="2">
+        <TN RefId="2">
+          <T>System.Collections.Hashtable</T>
+          <T>System.Object</T>
+        </TN>
+        <DCT>
+          <En>
+            <S N="Key">Workflow</S>
+            <Obj N="Value" RefId="3">
+              <TNRef RefId="1" />
+              <LST />
+            </Obj>
+          </En>
+          <En>
+            <S N="Key">Function</S>
+            <Obj N="Value" RefId="4">
+              <TNRef RefId="1" />
+              <LST>
+                <S>Enter-CompletionKeybind</S>
+              </LST>
+            </Obj>
+          </En>
+          <En>
+            <S N="Key">RoleCapability</S>
+            <Ref N="Value" RefId="3" />
+          </En>
+          <En>
+            <S N="Key">Command</S>
+            <Obj N="Value" RefId="5">
+              <TNRef RefId="1" />
+              <LST>
+                <S>Enter-CompletionKeybind</S>
+              </LST>
+            </Obj>
+          </En>
+          <En>
+            <S N="Key">DscResource</S>
+            <Ref N="Value" RefId="3" />
+          </En>
+          <En>
+            <S N="Key">Cmdlet</S>
+            <Ref N="Value" RefId="3" />
+          </En>
+        </DCT>
+      </Obj>
+      <Nil N="PowerShellGetFormatVersion" />
+      <Nil N="ReleaseNotes" />
+      <Obj N="Dependencies" RefId="6">
+        <TNRef RefId="1" />
+        <LST />
+      </Obj>
+      <S N="RepositorySourceLocation">https://www.powershellgallery.com/api/v2</S>
+      <S N="Repository">PSGallery</S>
+      <S N="PackageManagementProvider">NuGet</S>
+      <Obj N="AdditionalMetadata" RefId="7">
+        <TN RefId="3">
+          <T>System.Management.Automation.PSCustomObject</T>
+          <T>System.Object</T>
+        </TN>
+        <MS>
+          <S N="copyright">(c) 2024 Rishikesh Rachchh. All rights reserved.</S>
+          <S N="description">AI Assistant for your PowerShell terminal.</S>
+          <S N="requireLicenseAcceptance">False</S>
+          <S N="isLatestVersion">True</S>
+          <S N="isAbsoluteLatestVersion">True</S>
+          <S N="versionDownloadCount">5872</S>
+          <S N="downloadCount">7712</S>
+          <S N="packageSize">6924</S>
+          <S N="published">10/21/2024 1:38:04 PM +03:00</S>
+          <S N="created">10/21/2024 1:38:04 PM +03:00</S>
+          <S N="lastUpdated">5/12/2026 10:00:10 PM +03:00</S>
+          <S N="tags">Windows PSEdition_Core PSEdition_Desktop codex copilot terminal powershell-terminal powershell-terminal-copilot open-ai natural-language-to-code llama ollama deepseek deepseek-coder deepseek-coder-v2 code-completion PSModule PSFunction_Enter-CompletionKeybind PSCommand_Enter-CompletionKeybind PSIncludes_Function</S>
+          <S N="developmentDependency">False</S>
+          <S N="updated">2026-05-12T22:00:10Z</S>
+          <S N="NormalizedVersion">1.0.8</S>
+          <S N="Authors">Rishikesh Rachchh</S>
+          <S N="IsPrerelease">false</S>
+          <S N="ItemType">Module</S>
+          <S N="FileList">PoshCodex.nuspec|PoshCodex.psd1|PoshCodex.psm1|en-US\PoshCodex-help.xml</S>
+          <S N="GUID">314fd9e1-ca0a-4e0d-946a-71c730e31519</S>
+          <S N="PowerShellVersion">6.0.0</S>
+          <S N="CompanyName">Rishikesh Rachchh</S>
+        </MS>
+      </Obj>
+      <S N="InstalledLocation">C:\Users\Aviel\psmux_warpCopy_terminal_suggestions\packages\ps-modules\PoshCodex\1.0.8</S>
+    </MS>
+  </Obj>
+</Objs>
