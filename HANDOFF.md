@@ -6,6 +6,25 @@ Screenshot evidence: WezTerm opens cleanly → psmux status bar visible → `[1]
 
 ---
 
+## Repository
+
+```
+C:\Users\Aviel\psmux_warpCopy_terminal_suggestions\
+```
+
+Git initialized. Two commits:
+```
+8272a07  Initial commit: Warp-style terminal stack for Windows
+a1ad857  Add air-gapped packages, smart correction plan, and install guides
+```
+
+Distributable ZIP (includes all offline installers):
+```
+C:\Users\Aviel\warp-stack-windows-full.zip   (371.9 MB)
+```
+
+---
+
 ## Architecture
 
 ```
@@ -14,7 +33,8 @@ WezTerm (GPU terminal)
        └─ pwsh.exe (7.6.0-rc.1 preview)
             └─ profile.ps1 loads
                  └─ PSReadLine: History InlineView ghost-text ✅
-                 └─ PoshCodex: Ctrl+Shift+O AI completion (Ollama) ✅
+                 └─ PoshCodex: Ctrl+Shift+O AI completion (Ollama, local) ✅
+                 └─ [PLANNED] Smart error correction → ai-services.net/v1
 ```
 
 ---
@@ -30,6 +50,32 @@ WezTerm (GPU terminal)
 | PoshCodex | 1.0.8 | `C:\Users\Aviel\Documents\PowerShell\Modules\PoshCodex\1.0.8\` |
 | Ollama | 0.24.0 | `C:\Users\Aviel\AppData\Local\Programs\Ollama\ollama.exe` |
 | posh_codex_model | latest (3.8 GB) | Ollama model store |
+
+---
+
+## Repo File Structure
+
+```
+psmux_warpCopy_terminal_suggestions/
+  README.md                    ← end-user usage guide (keybinds, features)
+  INSTALL.md                   ← standard install guide (internet-connected)
+  AIRGAP.md                    ← offline install guide (no winget/internet)
+  HANDOFF.md                   ← this file — full technical knowledge base
+  PLAN-smart-correction.md     ← architecture + ready-to-paste code for LLM error correction
+  .gitignore
+  config/
+    wezterm.lua                ← copy to ~/.wezterm.lua
+    tmux.conf                  ← copy to ~/.tmux.conf
+    powershell_profile.ps1     ← append to $PROFILE
+  packages/
+    installers/
+      WezTerm-setup.exe        (40 MB)
+      psmux-v3.3.4-win-x64.zip (6 MB)
+      PowerShell-7.6.2.msixbundle (328 MB)
+    ps-modules/
+      PSReadLine/2.4.5/        ← offline PowerShell module
+      PoshCodex/1.0.8/         ← offline PowerShell module
+```
 
 ---
 
@@ -54,7 +100,7 @@ config.front_end = 'WebGpu'
 return config
 ```
 
-**Critical:** `default_prog` must be psmux directly — NOT via `pwsh -Command psmux`. See root cause section below.
+**Critical:** `default_prog` must be psmux directly — NOT via `pwsh -Command psmux`. See root cause section.
 
 ### `C:\Users\Aviel\.tmux.conf`
 ```
@@ -64,7 +110,6 @@ set-option -g default-shell "C:/Program Files/PowerShell/7-preview/pwsh.exe"
 Sets the shell psmux spawns inside sessions. Without this, psmux uses cmd.exe.
 
 ### `C:\Users\Aviel\Documents\PowerShell\Microsoft.PowerShell_profile.ps1`
-Full content (relevant additions at the bottom):
 ```powershell
 $env:EDITOR="nvim"
 Invoke-Expression (& { (zoxide init powershell | Out-String) })
@@ -77,20 +122,19 @@ function hermes {
 Import-Module PSReadLine
 Import-Module PoshCodex
 
-# History inline ghost-text (Warp-style; works without AI)
 Set-PSReadLineOption -PredictionSource History
 Set-PSReadLineOption -PredictionViewStyle InlineView
 Set-PSReadLineKeyHandler -Chord "RightArrow" -Function ForwardWord
 Set-PSReadLineKeyHandler -Chord "End" -Function AcceptSuggestion
 ```
 
-**Note:** `PredictionSource` must be `History`, NOT `Plugin`. PoshCodex is not a PSReadLine IPredictor plugin — it works via a keybinding only.
+**Note:** `PredictionSource` must be `History`, NOT `Plugin`. PoshCodex is not a PSReadLine IPredictor — it only binds a hotkey (`Ctrl+Shift+O`).
 
 ---
 
 ## Root Cause of "exit code 1" Error (Solved)
 
-**Symptom:** Every attempt to launch psmux from inside a PowerShell profile caused WezTerm to show:
+**Symptom:** Every attempt to launch psmux from inside a PowerShell profile caused:
 > ⚠️ Process "pwsh.exe" in domain "local" didn't exit cleanly. Exited with code 1.
 
 **Root cause discovered via stderr capture:**
@@ -98,7 +142,7 @@ Set-PSReadLineKeyHandler -Chord "End" -Function AcceptSuggestion
 psmux: The handle is invalid. (os error 6)
 ```
 
-Windows error 6 = `ERROR_INVALID_HANDLE`. Psmux is a terminal multiplexer that needs to own the ConPTY handles (stdin/stdout/stderr as raw terminal). When launched as a child process of PowerShell, it inherits file descriptors that are already wrapped by pwsh — not the raw terminal handles it needs.
+Windows error 6 = `ERROR_INVALID_HANDLE`. Psmux needs to own the ConPTY handles (raw stdin/stdout/stderr). When launched as a child of PowerShell, it inherits file descriptors already wrapped by pwsh — not the raw terminal handles it needs.
 
 **Failed approaches (do not retry):**
 - `config.default_prog = { 'pwsh.exe', '-NoExit', '-Command', 'psmux attach || psmux' }` → exit code 1
@@ -118,22 +162,106 @@ Windows error 6 = `ERROR_INVALID_HANDLE`. Psmux is a terminal multiplexer that n
 - `→` (RightArrow) accepts one word at a time
 - `End` accepts the entire suggestion
 - No internet/AI required — uses shell history only
+- **Note:** Only renders on real keystrokes from the user — `psmux send-keys` bypasses PSReadLine rendering, so screenshots via automation won't show ghost text
 
-### AI completions (on-demand, Ollama)
+### AI completions (on-demand, Ollama — local machine only)
 - Powered by PoshCodex + Ollama + `rishi255/posh_codex_model` (3.8 GB, CodeLlama-based)
 - Press `Ctrl+Shift+O` to send current line to Ollama
 - AI-generated completion is inserted below the cursor (does NOT auto-execute)
-- Ollama starts automatically when PoshCodex is imported (runs as a background process)
+- Ollama starts automatically when PoshCodex is imported
 - Ollama endpoint: `http://localhost:11434`
 - Model: `rishi255/posh_codex_model:latest`
+- **Not available in air-gapped environment** — replaced by `ai-services.net/v1` plan below
 
 ### psmux session management (tmux-compatible keybinds)
 - `Ctrl+b %` — split pane vertically
 - `Ctrl+b "` — split pane horizontally
-- `Ctrl+b d` — detach session (session stays alive)
+- `Ctrl+b d` — detach session (session stays alive in background)
 - `Ctrl+b c` — new window
 - `Ctrl+b [0-9]` — switch to window by number
 - Run `psmux ls` to list sessions; `psmux attach` to reattach after detach
+
+---
+
+## Planned Feature: Smart Error Correction via ai-services.net/v1
+
+See `PLAN-smart-correction.md` for the full implementation.
+
+### What it does
+When a command fails (exit code ≠ 0), automatically queries the LLM and shows:
+```
+PS C:\repos\myapp> git pus origin main
+git: 'pus' is not a git command.
+
+  💡 Suggestion:  git push origin main
+  Why: 'pus' is a typo for 'push'
+
+PS C:\repos\myapp> _
+```
+
+### Architecture
+- `prompt()` function override — fires after every command, checks `$LASTEXITCODE`
+- PSReadLine `Enter` key intercept — captures the command text before execution
+- `Start-ThreadJob` — fires the LLM call async (5ms overhead, non-blocking)
+- Two-phase display: suggestion prints above the NEXT prompt (never mid-command)
+- `Ctrl+X, Ctrl+F` optional keybind — inserts fix directly into the line buffer
+
+### LLM Endpoint
+- **URL:** `https://ai-services.net/v1/chat/completions`
+- **Protocol:** OpenAI-compatible (LiteLLM)
+- **Auth:** `Authorization: Bearer $env:AI_SERVICES_API_KEY` (or none if open internally)
+- **Discover models:** `Invoke-RestMethod "https://ai-services.net/v1/models" | Select-Object -Expand data | Select-Object id`
+
+### Key implementation rules (from research)
+- Always save `$LASTEXITCODE` at the very first line of `prompt` — other tools mangle it
+- Never call `Write-Host` from a background thread inside psmux/ConPTY — corrupts terminal
+- Use `Start-ThreadJob` not `Start-Job` (5ms vs 500ms startup)
+- Always `-TimeoutSec` on HTTP calls — default is 100s and will freeze the prompt
+- Adjust `Set-PSReadLineOption -AnsiEscapeTimeout 300` if psmux causes escape sequence issues
+
+### What was ruled out
+| Approach | Why not |
+|----------|---------|
+| `CommandValidationHandler` | Fires before execution, not after |
+| `Register-EngineEvent` | Unpredictable inside psmux ConPTY |
+| `Start-Job` | Spawns a process (~500ms), too slow |
+| Write-Host from thread | Corrupts ConPTY terminal buffer |
+| `thefuck` (Python) | Rules are bash-oriented, friction on Windows |
+| `pay-respects` | Pre-built rules, AI module not configurable to custom endpoint |
+
+---
+
+## Air-Gapped Environment
+
+See `AIRGAP.md` for the full offline install guide.
+
+**Key differences from standard install:**
+- No Ollama needed — AI provided by `ai-services.net/v1` (internal LiteLLM)
+- All installers bundled in `packages/installers/`
+- PowerShell modules bundled in `packages/ps-modules/`
+- psmux installs by extracting ZIP + adding to PATH manually (no winget)
+
+**Offline install steps (summary):**
+```powershell
+# 1. PowerShell 7 (if needed)
+Add-AppxPackage .\packages\installers\PowerShell-7.6.2.msixbundle
+
+# 2. WezTerm
+.\packages\installers\WezTerm-setup.exe
+
+# 3. psmux
+Expand-Archive .\packages\installers\psmux-v3.3.4-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\psmux"
+# Add $env:LOCALAPPDATA\psmux to user PATH
+
+# 4. PS modules
+Copy-Item .\packages\ps-modules\PSReadLine "$env:USERPROFILE\Documents\PowerShell\Modules\PSReadLine" -Recurse -Force
+Copy-Item .\packages\ps-modules\PoshCodex  "$env:USERPROFILE\Documents\PowerShell\Modules\PoshCodex"  -Recurse -Force
+
+# 5. Config files (update paths inside each file to match your username)
+Copy-Item .\config\wezterm.lua "$env:USERPROFILE\.wezterm.lua" -Force
+Copy-Item .\config\tmux.conf   "$env:USERPROFILE\.tmux.conf"   -Force
+Add-Content $PROFILE (Get-Content .\config\powershell_profile.ps1 -Raw)
+```
 
 ---
 
@@ -150,16 +278,22 @@ PSMUX_TARGET_SESSION=<name>
 
 ## Known Remaining Items
 
+### Implement smart error correction
+Code is ready in `PLAN-smart-correction.md` — just needs to be pasted into the profile and tested against `ai-services.net/v1`. Check available model names first.
+
 ### JetBrains Mono font
 WezTerm config references JetBrains Mono. If not installed, WezTerm falls back silently.
 Install: `winget install DEVCOM.JetBrainsMonoNerdFont`
 
 ### WezTerm version is Feb 2024
-The stable release is old. Nightly has many fixes:
-`winget install wez.wezterm.nightly`
+Nightly has many fixes: `winget install wez.wezterm.nightly`
 
 ### PoshCodex AI key binding
-The key `Ctrl+Shift+O` was auto-set as default. To change it, run `Enter-CompletionKeybind` inside a psmux shell and press your desired key combo.
+Default is `Ctrl+Shift+O`. To change: run `Enter-CompletionKeybind` inside a psmux shell.
+
+### PoshCodex in air-gapped env
+PoshCodex uses Ollama locally. In air-gapped environments it will warn on startup.
+Either suppress the warning or replace PoshCodex with a custom function that calls `ai-services.net/v1` directly (the `Invoke-ErrorCorrection` function in `PLAN-smart-correction.md` can be adapted for this).
 
 ---
 
@@ -176,4 +310,7 @@ PredictionViewStyle inside session:   ✅  InlineView
 PSReadLine version:                   ✅  2.4.5
 PoshCodex loaded:                     ✅  1.0.8
 Ollama model installed:               ✅  rishi255/posh_codex_model 3.8 GB
+Git repo initialized:                 ✅  2 commits on master
+Offline packages bundled:             ✅  WezTerm + psmux + PS7 + PS modules
+Full ZIP created:                     ✅  371.9 MB at C:\Users\Aviel\warp-stack-windows-full.zip
 ```
